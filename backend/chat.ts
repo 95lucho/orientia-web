@@ -69,6 +69,51 @@ export function createChatLimits({ perMinute = 12, perDay = 200, concurrent = 4,
 
 export type GeminiFailure = 'authentication' | 'model-unavailable' | 'quota' | 'timeout' | 'empty-response' | 'provider-unavailable';
 
+export interface GeminiErrorDiagnostics {
+  status?: number;
+  code?: string | number;
+  message: string;
+  reasons?: string[];
+  service?: string;
+  methodName?: string;
+}
+
+// Keep diagnostics useful while excluding credentials, request headers and student content.
+export function getGeminiErrorDiagnostics(error: unknown): GeminiErrorDiagnostics {
+  const e = error as {
+    status?: number; statusCode?: number; code?: string | number; message?: string;
+    error?: { details?: Array<Record<string, unknown>> };
+    details?: Array<Record<string, unknown>>;
+  };
+  const redact = (value: string) => value
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_API_KEY]')
+    .replace(/AQ\.[0-9A-Za-z._-]{16,}/g, '[REDACTED_API_KEY]')
+    .replace(/Bearer\s+[^\s"'<>]+/gi, 'Bearer [REDACTED]')
+    .replace(/([?&](?:key|api_key|token)=)[^&\s]+/gi, '$1[REDACTED]')
+    .slice(0, 500);
+  const details = Array.isArray(e?.error?.details) ? e.error.details : Array.isArray(e?.details) ? e.details : [];
+  const reasons = details
+    .map((item) => item?.reason)
+    .filter((reason): reason is string => typeof reason === 'string')
+    .slice(0, 5);
+  const service = details.map((item) => item?.metadata as Record<string, unknown> | undefined)
+    .map((metadata) => metadata?.service)
+    .find((value): value is string => typeof value === 'string');
+  const methodName = details
+    .map((item) => item?.metadata as Record<string, unknown> | undefined)
+    .map((metadata) => metadata?.methodName)
+    .find((value): value is string => typeof value === 'string');
+  const status = Number.isInteger(e?.status) ? e.status : Number.isInteger(e?.statusCode) ? e.statusCode : undefined;
+  return {
+    ...(status !== undefined ? { status } : {}),
+    ...(typeof e?.code === 'string' || typeof e?.code === 'number' ? { code: e.code } : {}),
+    message: redact(typeof e?.message === 'string' ? e.message : 'El SDK no proporcionó un mensaje de error.'),
+    ...(reasons.length ? { reasons } : {}),
+    ...(service ? { service } : {}),
+    ...(methodName ? { methodName } : {}),
+  };
+}
+
 export function shouldRetryGemini(error: unknown): boolean {
   const e = error as { status?: number; name?: string; message?: string; error?: { details?: unknown }; details?: unknown };
   if ([400, 401, 403, 404].includes(e?.status || 0)) return false;
@@ -100,8 +145,9 @@ export async function requestGemini({ generate, recoverable, signal, timeoutMs =
   signal: AbortSignal;
   timeoutMs?: number;
   retryDelayMs?: number;
-}): Promise<{ reply: string } | { reason: GeminiFailure }> {
+}): Promise<{ reply: string } | { reason: GeminiFailure; diagnostics: GeminiErrorDiagnostics }> {
   let reason: GeminiFailure = 'provider-unavailable';
+  let diagnostics: GeminiErrorDiagnostics = { message: 'No se recibió una respuesta válida del proveedor.' };
   for (let attempt = 0; attempt < 2; attempt++) {
     signal.throwIfAborted();
     const timeout = AbortSignal.timeout(timeoutMs);
@@ -122,6 +168,7 @@ export async function requestGemini({ generate, recoverable, signal, timeoutMs =
     } catch (error) {
       signal.throwIfAborted();
       reason = failureReason(error);
+      diagnostics = getGeminiErrorDiagnostics(error);
       if (!recoverable(error) || attempt === 1) break;
       // Abortable backoff; never continue work after the client disconnects.
       await new Promise<void>((resolve, reject) => {
@@ -133,5 +180,5 @@ export async function requestGemini({ generate, recoverable, signal, timeoutMs =
       combined.removeEventListener('abort', onAbort!);
     }
   }
-  return { reason };
+  return { reason, diagnostics };
 }
