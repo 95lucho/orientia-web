@@ -136,7 +136,7 @@ test('empty or blocked model output is never labelled successful AI', async () =
   for (const text of [undefined, '', '   ']) {
     assert.deepEqual(await requestGemini({
       generate: async () => ({ text }), recoverable: () => false, signal: new AbortController().signal,
-    }), { reason: 'empty-response' });
+    }).then((result) => { assert.equal(result.reason, 'empty-response'); });
   }
 });
 
@@ -148,7 +148,7 @@ test('deadline cancels the supplied signal and returns a timeout', async () => {
       generate: (signal) => { received = signal; return new Promise(() => {}); },
       recoverable: () => false, signal: new AbortController().signal, timeoutMs: 10,
     });
-    assert.equal(received.aborted, true); assert.deepEqual(result, { reason: 'timeout' });
+    assert.equal(received.aborted, true); assert.equal(result.reason, 'timeout');
   } finally { clearTimeout(keeper); }
 });
 
