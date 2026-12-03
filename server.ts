@@ -134,8 +134,8 @@ app.post('/api/chat', async (req, res) => {
         return res.json({ reply: result.reply, source: 'gemini', model: GEMINI_MODEL, mode: 'gemini', timestamp: new Date().toISOString() });
       }
       reason = result.reason;
-      // Do not log raw SDK errors: they may contain request details or credentials.
-      console.warn(`[OrientIA] Gemini no disponible: ${reason}`);
+      // Log only sanitized provider diagnostics; never log API keys, headers or student messages.
+      console.warn(`[OrientIA] Gemini no disponible: ${reason}`, JSON.stringify(result.diagnostics));
     }
     const notes: Record<GeminiFailure | 'not-configured', string> = {
       'not-configured': 'Respuesta educativa local. Gemini no está configurado en este servidor.',
