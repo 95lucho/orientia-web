@@ -134,9 +134,10 @@ test('recoverable errors are retried once and success is preserved', async () =>
 
 test('empty or blocked model output is never labelled successful AI', async () => {
   for (const text of [undefined, '', '   ']) {
-    assert.deepEqual(await requestGemini({
+    const result = await requestGemini({
       generate: async () => ({ text }), recoverable: () => false, signal: new AbortController().signal,
-    }).then((result) => { assert.equal(result.reason, 'empty-response'); });
+    });
+    assert.equal(result.reason, 'empty-response');
   }
 });
 
