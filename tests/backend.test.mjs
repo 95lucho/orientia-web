@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createChatLimits, failureReason, requestGemini, shouldRetryGemini, toGeminiContents, validateMessages } from '../backend/chat.ts';
+import { createChatLimits, failureReason, getGeminiErrorDiagnostics, requestGemini, shouldRetryGemini, toGeminiContents, validateMessages } from '../backend/chat.ts';
 import { buildChatPayload } from '../src/utils/chatPayload.ts';
 import { generateLocalReply } from '../src/data/localGuidance.ts';
 
@@ -119,7 +119,7 @@ test('authentication and missing-model errors return explicit reasons without re
       generate: async () => { calls++; throw { status }; }, recoverable: () => false,
       signal: new AbortController().signal,
     });
-    assert.deepEqual(result, { reason }); assert.equal(calls, 1);
+    assert.equal(result.reason, reason); assert.equal(calls, 1);
   }
 });
 
@@ -171,4 +171,21 @@ test('retry policy never retries quota/access errors and accepts transient failu
   for (const status of [408, 500, 502, 503, 504]) assert.equal(shouldRetryGemini({ status }), true);
   assert.equal(shouldRetryGemini({ name: 'TimeoutError' }), true);
   assert.equal(shouldRetryGemini({ name: 'EmptyResponseError' }), false);
+});
+
+
+test('Gemini diagnostics retain safe provider details and redact credentials', () => {
+  const diagnostics = getGeminiErrorDiagnostics({
+    status: 403,
+    code: 'PERMISSION_DENIED',
+    message: 'Request failed with key=AIza01234567890123456789012345678901234',
+    error: { details: [{ reason: 'API_KEY_SERVICE_BLOCKED', metadata: { service: 'generativelanguage.googleapis.com', methodName: 'GenerateContent' } }] },
+  });
+  assert.equal(diagnostics.status, 403);
+  assert.equal(diagnostics.code, 'PERMISSION_DENIED');
+  assert.match(diagnostics.message, /REDACTED_API_KEY/);
+  assert.doesNotMatch(diagnostics.message, /AIza01234567890123456789012345678901234/);
+  assert.deepEqual(diagnostics.reasons, ['API_KEY_SERVICE_BLOCKED']);
+  assert.equal(diagnostics.service, 'generativelanguage.googleapis.com');
+  assert.equal(diagnostics.methodName, 'GenerateContent');
 });
